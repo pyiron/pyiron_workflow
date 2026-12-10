@@ -1130,6 +1130,7 @@ class Workflow(datatypes.MutableDag):
         new_edges: datatypes.EdgeList = []
         seen_inputs: set[tuple[fr.schemas.Label, fr.schemas.Label]] = set()
         seen_outputs: set[tuple[fr.schemas.Label, fr.schemas.Label]] = set()
+        connected_targets: set[tuple[fr.schemas.Label, fr.schemas.Label]] = set()
 
         for edge in self.edges:
             src_in_group = (
@@ -1140,6 +1141,9 @@ class Workflow(datatypes.MutableDag):
                 isinstance(edge.target, fr.schemas.TargetHandle)
                 and edge.target.node in grouped_labels
             )
+            if tgt_in_group:
+                target_handle = self._target_handle(edge)
+                connected_targets.add((target_handle.node, target_handle.port))
             if src_in_group and tgt_in_group:
                 subgraph._add_edge(edge)
             elif tgt_in_group:
@@ -1159,6 +1163,16 @@ class Workflow(datatypes.MutableDag):
                     datatypes.EdgeTuple(
                         fr.schemas.SourceHandle(node=label, port=new_label), edge.target
                     )
+                )
+
+        for node in resolved:
+            for port in node.inputs.values():
+                if (node.label, port.label) in connected_targets or port.has_default:
+                    continue
+                self._ensure_boundary_input(
+                    subgraph,
+                    fr.schemas.TargetHandle(node=node.label, port=port.label),
+                    seen_inputs,
                 )
 
         for node in resolved:
