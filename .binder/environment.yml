@@ -9,7 +9,7 @@ dependencies:
 - semantikon =1.4.4
 - typeguard =4.6.0
 - executorlib =1.11.0
-- fleche =0.26.1
+- fleche =0.23.1
 - python-graphviz =0.21
 - rdflib =7.6.0
 - python =3.14
