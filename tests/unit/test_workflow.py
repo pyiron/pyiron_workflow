@@ -2435,6 +2435,30 @@ class TestGroup(unittest.TestCase):
         self.assertEqual(len(grp.undo_stack), 0)
         self.assertEqual(len(grp.redo_stack), 0)
 
+    def test_group_exposes_unfulfilled_mandatory_inputs(self) -> None:
+        """Unconnected mandatory inputs on grouped nodes must be exposed on the
+        new subgraph while unconnected inputs with defaults remain hidden."""
+        parent = _fixtures.grouping_wf("parent")
+        parent.add_node(_fixtures.atomic_add_node("req_0"))
+        parent.group("grp", parent.nodes["req_0"], parent.nodes["mul_0"])
+        grp = parent.nodes["grp"]
+
+        self.assertEqual(set(grp.inputs.keys()), {"req_0__x", "req_0__y"})
+        self.assertIn(
+            datatypes.EdgeTuple(
+                fr.schemas.InputSource(port="req_0__x"),
+                fr.schemas.TargetHandle(node="req_0", port="x"),
+            ),
+            grp.edges,
+        )
+        self.assertIn(
+            datatypes.EdgeTuple(
+                fr.schemas.InputSource(port="req_0__y"),
+                fr.schemas.TargetHandle(node="req_0", port="y"),
+            ),
+            grp.edges,
+        )
+
 
 class TestUngroup(unittest.TestCase):
     def _group_then(self) -> workflow_node.Workflow:
