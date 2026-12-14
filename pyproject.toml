@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-    "hatchling==1.32.4",
+    "hatchling==1.33.0",
     "hatch-vcs==0.5.0",
     "flowrep",
     "pint",
@@ -30,8 +30,8 @@ classifiers = [
 dependencies = [
     "flowrep==0.6.7",
     "pint==0.25.3",
-    "pyiron_snippets==1.5.0",
-    "semantikon==1.4.3",
+    "pyiron_snippets==1.5.1",
+    "semantikon==1.4.4",
     "typeguard==4.6.0",
 ]
 dynamic = [ "version",]
@@ -51,15 +51,15 @@ drawing = [
     "flowrep[drawing]",
 ]
 executorlib = [
-    "executorlib==1.10.3",
+    "executorlib==1.11.0",
 ]
 cluster = [
-    "pysqa==1.0.1",
+    "pysqa==1.2.0",
     "h5py==3.16.0",
     "pyiron_workflow[executorlib]",
 ]
 fleche = [
-    "fleche==0.22.1",
+    "fleche==0.23.1",
 ]
 developer = [
     "rdflib==7.6.0",
