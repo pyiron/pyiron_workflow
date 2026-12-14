@@ -32,7 +32,7 @@ dependencies = [
     "pint==0.25.3",
     "pyiron_snippets==1.5.1",
     "semantikon==1.4.4",
-    "typeguard==4.7.0",
+    "typeguard==4.6.0",
 ]
 dynamic = [ "version",]
 authors = [
