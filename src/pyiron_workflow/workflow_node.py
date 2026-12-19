@@ -943,7 +943,7 @@ class Workflow(datatypes.MutableDag):
         but part of the plumbing and not intended to be part of the public API.
 
         Each `Constant` must be `_add_node`'d before its own edge is validated, since
-        `validate_constant_edge` resolves the source hint through `owner.get_node(...)`.
+        `validate_edge` resolves the source node through `owner.get_node(...)`.
         The pending-connection edges have no such ordering constraint against the
         constants -- `establish_sources` already routed every `Port`/`Node` value into
         `_pending_connections`, so a constant can never appear as a pending-edge source.
@@ -961,7 +961,7 @@ class Workflow(datatypes.MutableDag):
                 )
                 self._add_node(child)
                 self._add_edge(
-                    validation.validate_constant_edge(
+                    validation.validate_edge(
                         datatypes.EdgeTuple(
                             fr.schemas.SourceHandle(
                                 node=child.label,

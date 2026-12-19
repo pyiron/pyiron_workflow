@@ -39,12 +39,35 @@ def _resolve_edge_hints(
     return source_port.type_hint, target_port.type_hint
 
 
+def _resolve_constant_source(
+    edge: datatypes.EdgeTuple, owner: datatypes.StaticGraph | workflow_node.Workflow
+) -> constant.Constant | None:
+    if edge.source.node is None:
+        return None
+    source_node = owner.get_node(edge.source.node)
+    return source_node if isinstance(source_node, constant.Constant) else None
+
+
 def validate_edge(
     edge: datatypes.EdgeTuple,
     owner: datatypes.StaticGraph | workflow_node.Workflow,
     strict: bool = False,
 ) -> datatypes.EdgeTuple:
     source_hint, target_hint = _resolve_edge_hints(edge, owner)
+    constant_source = _resolve_constant_source(edge, owner)
+
+    if constant_source is not None:
+        if target_hint is not None and not type_hinting.valid_value(
+            constant_source.recipe.constant, target_hint
+        ):
+            raise TypeError(
+                "Processing edge "
+                f"'{edge.source.serialize()}->{edge.target.serialize()}' on "
+                f"{owner.lexical_path!r}, the constant value "
+                f"({constant_source.recipe.constant!r}) does not match the "
+                f"target type hint ({target_hint})."
+            )
+        return edge
 
     if source_hint is not None and target_hint is not None:
         if not type_hinting.type_hint_is_as_or_more_specific_than(
@@ -64,32 +87,6 @@ def validate_edge(
             f"({target_hint}) but the source provides none."
         )
     return edge
-
-
-def _constant_hint_is_uncheckable(
-    source_hint: type | None, target_hint: type | None
-) -> bool:
-    """
-    Whether a `Constant`-sourced edge's hints cannot meaningfully be compared.
-
-    A `Constant`'s annotation is `type(value)`, so a container literal arrives
-    unparameterised and can never satisfy a parameterised target of the same origin
-    (e.g. `[1, 2]` is hinted `list`, which is not as-or-more-specific-than `list[int]`).
-    Targets of a *different* origin (`list` -> `tuple[int]`) and non-generic targets
-    (`int` -> `float`) are still checked.
-    """
-    return typing.get_origin(target_hint) is source_hint
-
-
-def validate_constant_edge(
-    edge: datatypes.EdgeTuple,
-    owner: datatypes.StaticGraph | workflow_node.Workflow,
-) -> datatypes.EdgeTuple:
-    """As :func:`validate_edge`, but tolerant of an unparameterised container source."""
-    source_hint, target_hint = _resolve_edge_hints(edge, owner)
-    if _constant_hint_is_uncheckable(source_hint, target_hint):
-        return edge
-    return validate_edge(edge, owner)
 
 
 class NotParseable:
@@ -190,13 +187,13 @@ def _validate_graph(
 
     for edge in owner.edges:
         source_hint, target_hint = _resolve_edge_hints(edge, owner)
-        if (
-            edge.source.node is not None
-            and isinstance(owner.nodes[edge.source.node], constant.Constant)
-            and _constant_hint_is_uncheckable(source_hint, target_hint)
-        ):
-            source_hint = None
-        if source_hint is not None and target_hint is not None:
+        constant_source = _resolve_constant_source(edge, owner)
+        if constant_source is not None:
+            if target_hint is not None and not type_hinting.valid_value(
+                constant_source.recipe.constant, target_hint
+            ):
+                invalid_edges.append(edge)
+        elif source_hint is not None and target_hint is not None:
             if not type_hinting.type_hint_is_as_or_more_specific_than(
                 source_hint, target_hint
             ):
@@ -205,7 +202,7 @@ def _validate_graph(
             unfulfilled_edges.append(edge)
 
     for label, node in owner.nodes.items():
-        if isinstance(node, atomic_node.Atomic):
+        if isinstance(node, atomic_node.Atomic | constant.Constant):
             continue
         elif isinstance(node, dag.Macro | workflow_node.Workflow):
             subreports[label] = _validate_graph(node, depth=depth + 1)
