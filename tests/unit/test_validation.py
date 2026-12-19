@@ -10,19 +10,36 @@ from __future__ import annotations
 
 import inspect
 import unittest
+from collections.abc import Iterable, Sequence
 
 import flowrep as fr
 import rdflib
 from unit import _fixtures
 
 from pyiron_workflow import (
+    atomic_node,
     constant,
+    constructors,
     dag,
     datatypes,
     execution,
     validation,
     workflow_node,
 )
+
+
+@fr.atomic
+def _takes_optional_dict_and_collections(
+    radii: dict[str, float] | None,
+    items: Sequence[int],
+    stream: Iterable[int],
+) -> int:
+    return len(items) + len(list(stream)) + (len(radii) if radii else 0)
+
+
+@fr.atomic
+def _sum_radii(radii: dict[str, float]) -> float:
+    return sum(radii.values())
 
 
 class TestValidateEdge(unittest.TestCase):
@@ -567,26 +584,8 @@ class TestValidatePlanOntology(unittest.TestCase):
         self.assertTrue(repr(report))
 
 
-class TestConstantHintCarveOut(unittest.TestCase):
-    def test_predicate_truth_table(self) -> None:
-        for source, target, expected in (
-            (list, list[int], True),
-            (dict, dict[str, int], True),
-            (tuple, tuple[int, str], True),
-            (int, int, False),
-            (int, float, False),
-            (list, list, False),
-            (type(None), int | None, False),
-            (list, int | None, False),
-            (list, tuple[int], False),
-        ):
-            with self.subTest(f"{source} -> {target}"):
-                self.assertEqual(
-                    expected,
-                    validation._constant_hint_is_uncheckable(source, target),
-                )
-
-    def test_container_constant_passes_unchecked(self) -> None:
+class TestConstantEdgeValidation(unittest.TestCase):
+    def test_valid_container_constant_passes(self) -> None:
         wf = workflow_node.Workflow("wf")
         wf.add_node(_fixtures.typed_list_node("consumer"))
         wf.add_node(constant.Constant.from_value([1, 2], "c"))
@@ -594,7 +593,45 @@ class TestConstantHintCarveOut(unittest.TestCase):
             fr.schemas.SourceHandle(node="c", port="constant"),
             fr.schemas.TargetHandle(node="consumer", port="x"),
         )
-        self.assertIs(edge, validation.validate_constant_edge(edge, wf))
+        self.assertIs(edge, validation.validate_edge(edge, wf))
+
+    def test_mismatched_container_constant_raises(self) -> None:
+        wf = workflow_node.Workflow("wf")
+        wf.add_node(_fixtures.typed_list_node("consumer"))
+        wf.add_node(constant.Constant.from_value([4.2, 3.1], "c"))
+        edge = datatypes.EdgeTuple(
+            fr.schemas.SourceHandle(node="c", port="constant"),
+            fr.schemas.TargetHandle(node="consumer", port="x"),
+        )
+        with self.assertRaises(TypeError):
+            validation.validate_edge(edge, wf)
+
+    def test_container_constant_matches_union_and_abc_targets(self) -> None:
+        wf = workflow_node.Workflow("wf")
+        wf.n = atomic_node.Atomic(
+            _takes_optional_dict_and_collections.flowrep_recipe, "n"
+        )
+        wf.n(radii={"Cu": 0.8}, items=[1, 2, 3], stream=[4, 5])
+        report = validation.validate_types(wf)
+        self.assertTrue(report.valid)
+        self.assertTrue(report.complete)
+
+        with self.assertRaises(TypeError):
+            wf.n(radii={"Cu": "not-a-float"})
+        with self.assertRaises(TypeError):
+            wf.n(items=[1.5, 2.5])
+        with self.assertRaises(TypeError):
+            wf.n(stream=42)
+
+    def test_container_constant_survives_macro_roundtrip(self) -> None:
+        wf = workflow_node.Workflow("wf")
+        wf.n = atomic_node.Atomic(_sum_radii.flowrep_recipe, "n")
+        wf.n(radii={"Cu": 0.8})
+
+        rebuilt = constructors.macro2workflow(constructors.workflow2macro(wf))
+        report = validation.validate_types(rebuilt)
+        self.assertTrue(report.valid)
+        self.assertTrue(report.complete)
 
     def test_mismatched_scalar_constant_still_raises(self) -> None:
         wf = workflow_node.Workflow("wf")
@@ -605,7 +642,7 @@ class TestConstantHintCarveOut(unittest.TestCase):
             fr.schemas.TargetHandle(node="consumer", port="x"),
         )
         with self.assertRaises(TypeError):
-            validation.validate_constant_edge(edge, wf)
+            validation.validate_edge(edge, wf)
 
     def test_matching_scalar_constant_passes(self) -> None:
         wf = workflow_node.Workflow("wf")
@@ -615,9 +652,9 @@ class TestConstantHintCarveOut(unittest.TestCase):
             fr.schemas.SourceHandle(node="c", port="constant"),
             fr.schemas.TargetHandle(node="consumer", port="x"),
         )
-        self.assertIs(edge, validation.validate_constant_edge(edge, wf))
+        self.assertIs(edge, validation.validate_edge(edge, wf))
 
-    def test_validate_types_reports_carved_edge_as_unfulfilled(self) -> None:
+    def test_validate_types_reports_valid_container_constant_as_complete(self) -> None:
         wf = workflow_node.Workflow("wf")
         wf.add_node(_fixtures.typed_list_node("consumer"))
         wf.add_node(constant.Constant.from_value([1, 2], "c"))
@@ -626,13 +663,27 @@ class TestConstantHintCarveOut(unittest.TestCase):
                 fr.schemas.SourceHandle(node="c", port="constant"),
                 fr.schemas.TargetHandle(node="consumer", port="x"),
             ),
-            type_validate=False,
         )
         report = validation.validate_types(wf)
         self.assertEqual([], report.invalid_edges)
-        self.assertEqual(1, len(report.unfulfilled_edges))
+        self.assertEqual([], report.unfulfilled_edges)
         self.assertTrue(report.valid)
-        self.assertFalse(report.complete)
+        self.assertTrue(report.complete)
+
+    def test_validate_types_flags_invalid_container_constant(self) -> None:
+        wf = workflow_node.Workflow("wf")
+        wf.add_node(_fixtures.typed_list_node("consumer"))
+        wf.add_node(constant.Constant.from_value([4.2, 3.1], "c"))
+        edge = datatypes.EdgeTuple(
+            fr.schemas.SourceHandle(node="c", port="constant"),
+            fr.schemas.TargetHandle(node="consumer", port="x"),
+        )
+        wf.add_edge(edge, type_validate=False)
+        report = validation.validate_types(wf)
+        self.assertEqual([edge], report.invalid_edges)
+        self.assertEqual([], report.unfulfilled_edges)
+        self.assertFalse(report.valid)
+        self.assertTrue(report.complete)
 
 
 if __name__ == "__main__":
